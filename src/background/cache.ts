@@ -30,11 +30,12 @@ export async function cacheGet(key: string): Promise<CachedValue | undefined> {
   return row.value;
 }
 
+// Prune on the first write of each service worker lifetime, then every 500 writes.
 let writes = 0;
 export async function cachePut(key: string, value: CachedValue): Promise<void> {
   const size = JSON.stringify(value).length * 2 + key.length;
   await done((await db()).transaction(STORE, "readwrite").objectStore(STORE).put({ key, value, size, at: Date.now() } satisfies Row));
-  if (++writes % 500 === 0) void prune();
+  if (writes++ % 500 === 0) void prune();
 }
 
 async function prune(): Promise<void> {

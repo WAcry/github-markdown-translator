@@ -79,7 +79,8 @@ export function showError(body: HTMLElement, code: string, message: string, retr
 }
 
 const BLOCK_TAGS = new Set(["p", "br", "strong", "em", "b", "i", "del", "s", "ins", "code", "pre", "ul", "ol", "li", "blockquote",
-  "h1", "h2", "h3", "h4", "h5", "h6", "table", "thead", "tbody", "tr", "th", "td", "hr", "kbd", "sup", "sub", "mark", "span", "u"]);
+  "h1", "h2", "h3", "h4", "h5", "h6", "table", "thead", "tbody", "tr", "th", "td", "hr", "kbd", "sup", "sub", "mark", "span", "u",
+  "details", "summary", "dl", "dt", "dd", "center", "div"]);
 
 function sanitizeInto(target: Node, source: Node): void {
   for (const child of Array.from(source.childNodes)) {
@@ -113,7 +114,7 @@ function sanitizeInto(target: Node, source: Node): void {
  */
 export function fixInlineMarkdown(md: string): string {
   const rules: [RegExp, string][] = [
-    [/<(?!\/?(?:a|b|i|u|s|em|strong|code|kbd|br|sup|sub|del|ins|mark|img|p|span|div|details|summary|picture|source)\b[^<>]*>)(?!https?:)/gi, "&lt;"],
+    [/<(?!\/?(?:a|b|i|u|s|em|strong|code|kbd|br|sup|sub|del|ins|mark|img|p|span|div|details|summary|picture|source|h[1-6]|table|thead|tbody|tr|td|th|ul|ol|li|dl|dt|dd|blockquote|center|hr|pre)\b[^<>]*>)(?!https?:)/gi, "&lt;"],
     [/(?<!\\)\[([^\]\n]+)\]\[[^\]\n]*\]/g, "[$1](#)"],
     [/\*\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*\*/g, "<strong><em>$1</em></strong>"],
     [/(?<!\\)\*\*(?=[^\s*])([^\n]+?)(?<=[^\s*\\])\*\*/g, "<strong>$1</strong>"],
@@ -182,9 +183,9 @@ export function renderInline(html: string, refs: Element[]): HTMLElement {
       if (child.nodeType !== Node.ELEMENT_NODE) continue;
       const el = child as Element;
       const tag = el.tagName.toLowerCase();
-      const ref = refs[Number(el.getAttribute("i"))];
-      if (tag === "img") { if (ref) target.appendChild(ref.cloneNode(true)); continue; }
-      if (tag === "a" && ref) {
+      const ref = el.hasAttribute("i") ? refs[Number(el.getAttribute("i"))] : undefined;
+      if (tag === "img") { if (ref?.tagName === "IMG") target.appendChild(ref.cloneNode(true)); continue; }
+      if (tag === "a" && ref?.tagName === "A") {
         const a = ref.cloneNode(false) as Element;
         a.removeAttribute("id");
         build(a, el);

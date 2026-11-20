@@ -58,6 +58,8 @@ export function requestTranslation(body: ItemBody, context: string, fresh = fals
   const id = String(++seq);
   const promise = new Promise<Result>((resolve, reject) => { waiters.set(id, { resolve, reject }); });
   memo.set(key, promise);
+  // Keep the memo bounded; the oldest entries go first.
+  if (memo.size > 3000) memo.delete(memo.keys().next().value!);
   promise.catch(() => { if (memo.get(key) === promise) memo.delete(key); });
   queue.push({ item: { id, ...body } as TranslateItem, context, fresh });
   timer ??= setTimeout(flush, 40);
@@ -66,11 +68,16 @@ export function requestTranslation(body: ItemBody, context: string, fresh = fals
 
 export function forget(body: ItemBody): void { memo.delete(JSON.stringify(body)); }
 
+/** Drops remembered results, for example after a settings change. */
+export function forgetAll(): void { memo.clear(); }
+
 const callbacks = new WeakMap<Element, (() => void)[]>();
+const observed = new Set<Element>();
 const observer = new IntersectionObserver((entries) => {
   for (const e of entries) {
     if (!e.isIntersecting) continue;
     observer.unobserve(e.target);
+    observed.delete(e.target);
     const cbs = callbacks.get(e.target) ?? [];
     callbacks.delete(e.target);
     for (const cb of cbs) cb();
@@ -82,5 +89,11 @@ export function whenVisible(el: Element, cb: () => void): void {
   const cbs = callbacks.get(el);
   if (cbs) { cbs.push(cb); return; }
   callbacks.set(el, [cb]);
+  observed.add(el);
   observer.observe(el);
+}
+
+/** Stops watching elements that left the page before they became visible. */
+export function pruneObserved(): void {
+  for (const el of observed) if (!el.isConnected) { observer.unobserve(el); observed.delete(el); callbacks.delete(el); }
 }

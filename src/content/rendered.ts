@@ -44,7 +44,10 @@ const pageContext = () => `GitHub page: ${document.title.slice(0, 150)}`;
 
 export function processBody(body: HTMLElement, opts: RenderedOptions): void {
   for (const el of Array.from(body.querySelectorAll<HTMLElement>(BLOCKS))) {
-    if (el.closest(".markdown-body") !== body || el.parentElement?.closest(SKIP) || el.matches(SKIP)) continue;
+    if (el.closest(".markdown-body") !== body) continue;
+    // Only skip areas inside this body; a review comment can itself sit inside a diff table.
+    const skip = el.matches(SKIP) ? el : el.parentElement?.closest(SKIP);
+    if (skip && body.contains(skip)) continue;
     const nodes = inlineNodes(el);
     const src = serializeInline(nodes);
     const prev = states.get(el);
@@ -76,6 +79,10 @@ export function processRendered(root: ParentNode, opts: RenderedOptions, only?: 
     if (!kind || (kind === "doc" && !opts.docs) || (kind === "comment" && !opts.comments)) continue;
     processBody(body as HTMLElement, opts);
   }
+}
+
+export function pruneRendered(): void {
+  for (const host of hosts) if (!host.isConnected) hosts.delete(host);
 }
 
 export function resetRendered(): void {

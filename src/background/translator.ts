@@ -9,7 +9,6 @@ import { cacheGet, cachePut, type CachedValue } from "./cache.ts";
 
 const BASE = "https://chatgpt.com/backend-api/codex";
 const CLIENT_VERSION = "0.170.0";
-const PROMPT_VERSION = 1;
 const MAX_PARALLEL = 4;
 const MAX_ITEMS = 12;
 const MAX_CHARS = 6000;
@@ -21,12 +20,16 @@ export class TranslateError extends Error {
 export interface Listener {
   result(value: CachedValue): void;
   error(err: TranslateError): void;
+  /** Set when the page that asked is gone. */
+  closed?: boolean;
 }
 
 interface Job {
   key: string;
   item: TranslateItem;
   context: string;
+  /** Settings the key was made with; the request uses the same ones. */
+  settings: Settings;
   listeners: Set<Listener>;
   attempts: number;
 }
@@ -53,9 +56,10 @@ async function sha256(text: string): Promise<string> {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** The prompt, model, and effort are part of the key, so any change to them translates again. */
 export async function cacheKey(item: TranslateItem, s: Settings): Promise<string> {
   const source = item.kind === "pair" ? [item.old, item.new] : [item.text];
-  return sha256(JSON.stringify([PROMPT_VERSION, s.targetLanguage, s.glossary.trim(), item.kind, ...source]));
+  return sha256(JSON.stringify([instructions(s), s.model, s.effort, item.kind, ...source]));
 }
 
 /**
@@ -70,9 +74,10 @@ export async function translate(items: { item: TranslateItem; listener: Listener
       const hit = await cacheGet(key);
       if (hit) { listener.result(hit); continue; }
     }
+    if (listener.closed) continue;
     let job = jobs.get(key);
     if (!job) {
-      job = { key, item, context, listeners: new Set(), attempts: 0 };
+      job = { key, item, context, settings, listeners: new Set(), attempts: 0 };
       jobs.set(key, job);
       pending.push(job);
     }
@@ -92,6 +97,9 @@ function size(item: TranslateItem): number {
   return item.kind === "pair" ? item.old.length + item.new.length : item.text.length;
 }
 
+// A long reasoning phase sends no events; extension API calls keep the service worker alive.
+let keepAlive: ReturnType<typeof setInterval> | undefined;
+
 function pump(): void {
   while (running < MAX_PARALLEL && pending.length) {
     const first = pending.shift()!;
@@ -99,12 +107,17 @@ function pump(): void {
     let chars = size(first.item);
     for (let i = 0; i < pending.length && batch.length < MAX_ITEMS; ) {
       const job = pending[i];
-      if (job.context === first.context && chars + size(job.item) <= MAX_CHARS) {
+      if (job.context === first.context && job.settings === first.settings && chars + size(job.item) <= MAX_CHARS) {
         batch.push(job); chars += size(job.item); pending.splice(i, 1);
       } else i++;
     }
     running++;
-    void runBatch(batch).finally(() => { running--; pump(); });
+    keepAlive ??= setInterval(() => void chrome.runtime.getPlatformInfo(), 20_000);
+    void runBatch(batch).finally(() => {
+      running--;
+      pump();
+      if (!running && keepAlive) { clearInterval(keepAlive); keepAlive = undefined; }
+    });
   }
 }
 
@@ -143,9 +156,10 @@ export function parseSections(output: string, complete: boolean): { id: string; 
 }
 
 async function runBatch(batch: Job[]): Promise<void> {
+  for (const j of batch) if (!j.listeners.size) jobs.delete(j.key);
   const live = batch.filter((j) => j.listeners.size);
-  if (!live.length) { batch.forEach((j) => jobs.delete(j.key)); return; }
-  const settings = await loadSettings();
+  if (!live.length) return;
+  const settings = live[0].settings;
   const controller = new AbortController();
   const watchdog = setInterval(() => { if (live.every((j) => !j.listeners.size)) controller.abort(); }, 1000);
   const delivered = new Set<Job>();
@@ -170,7 +184,8 @@ async function runBatch(batch: Job[]): Promise<void> {
     await stream(settings, buildInput(live.map((j) => ({ item: j.item })), live[0].context), controller.signal, (output, complete) => deliver(parseSections(output, complete)));
     const missing = live.filter((j) => !delivered.has(j));
     for (const job of missing) {
-      if (++job.attempts < 2) { jobs.set(job.key, job); pending.unshift(job); }
+      if (!job.listeners.size) jobs.delete(job.key);
+      else if (++job.attempts < 2) { jobs.set(job.key, job); pending.unshift(job); }
       else fail(job, new TranslateError("api", "The model skipped this passage."));
     }
   } catch (e) {
@@ -232,12 +247,13 @@ async function stream(s: Settings, input: string, signal: AbortSignal, onText: (
         const message = event.response?.error?.message ?? event.error?.message ?? event.message ?? "The model request failed.";
         throw new TranslateError("api", message);
       } else if (event.type === "response.incomplete") {
-        onText(output, true);
+        // The last section may be cut off; only sections closed by a later marker count.
+        onText(output, false);
         return;
       }
     }
   }
-  onText(output, true);
+  onText(output, false);
 }
 
 export async function listModels(): Promise<ModelInfo[]> {

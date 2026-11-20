@@ -43,3 +43,10 @@ test("translation rows move below passages that are still open on the other side
   const units = cleanAnchors(buildUnits(rows));
   assert.deepEqual(units.map((u) => [u.kind, u.anchor]), [["del", 3], ["add", 3], ["add", 3]]);
 });
+
+test("a translation row never lands inside code on the other side", () => {
+  const row = (o: string | null, n: string | null): DiffRow => ({ old: o === null ? undefined : { num: 1, text: o }, new: n === null ? undefined : { num: 1, text: n }, ctx: false });
+  const fence = "\x60\x60\x60";
+  const rows = [row(fence + "bash", "Install it with:"), row("pip install old-package", ""), row(fence, fence + "bash"), row(null, "pip install new-package"), row(null, fence)];
+  assert.deepEqual(buildUnits(rows).map((u) => [u.kind, u.anchor]), [["add", 4]]);
+});

@@ -4,7 +4,7 @@
  * translation row after the last line of each logical block.
  */
 import { needsTranslation } from "./mdsegment.ts";
-import { buildUnits, cleanAnchors, type DiffRow, type Unit } from "./pairing.ts";
+import { buildUnits, type DiffRow, type Unit } from "./pairing.ts";
 import { createHost, renderMarkdown, showError, showLoading } from "./render.ts";
 import { requestTranslation, type RequestError, type Result, whenVisible } from "./client.ts";
 import { cloneInline, diffWords, insertAt, markRanges, sameRatio } from "./textdiff.ts";
@@ -143,11 +143,12 @@ export function processDiff({ table, path, flavor }: DiffTable, opts: DiffOption
   const state: TableState = { sig: parsed.sig, rows: [], toggle: prev?.toggle };
   states.set(table, state);
   tracked.add(table);
+  table.dataset.mdtPath = path;
   table.toggleAttribute("data-mdt-off", offPaths.has(path));
   const keep = (b: { text: string }) => needsTranslation(b.text, opts.targetLanguage);
   for (const seg of parsed.segments) {
     const lastAt = new Map<number, HTMLTableRowElement>();
-    for (const units of packRows(cleanAnchors(buildUnits(seg.rows, keep)), parsed.layout === "split")) {
+    for (const units of packRows(buildUnits(seg.rows, keep), parsed.layout === "split")) {
       const anchor = units[0].anchor;
       const row = makeRow(units, parsed, path);
       (lastAt.get(anchor) ?? seg.trs[anchor]).after(row);
@@ -260,6 +261,12 @@ function fill(unit: Unit, slots: Slots, r: Result): void {
   slots.right?.replaceChildren(newEl);
 }
 
+function syncToggle(button: HTMLElement): void {
+  const off = offPaths.has(button.dataset.mdtPath ?? "");
+  button.textContent = off ? "Translation off" : "Translation on";
+  button.setAttribute("aria-pressed", String(!off));
+}
+
 function ensureToggle(table: HTMLTableElement, path: string, flavor: Flavor, state: TableState): void {
   if (state.toggle?.isConnected) return;
   let anchor: Element | null = null;
@@ -269,35 +276,33 @@ function ensureToggle(table: HTMLTableElement, path: string, flavor: Flavor, sta
     anchor = header?.querySelector(".flex-justify-end") ?? header ?? null;
   }
   if (!anchor) return;
+  // GitHub can replace the table and keep the header; reuse the button that is there.
+  const existing = anchor.querySelector<HTMLElement>(":scope > .mdt-toggle");
+  if (existing) { state.toggle = existing; return; }
   const button = document.createElement("button");
   button.type = "button";
   button.className = "mdt-toggle";
   button.title = "Show or hide translations for this file";
-  const sync = () => { const off = offPaths.has(path); button.textContent = off ? "Translation off" : "Translation on"; button.setAttribute("aria-pressed", String(!off)); };
+  button.dataset.mdtPath = path;
   button.onclick = (e) => {
     e.preventDefault(); e.stopPropagation();
     if (offPaths.has(path)) offPaths.delete(path); else offPaths.add(path);
-    for (const t of tracked) if (t.isConnected) t.toggleAttribute("data-mdt-off", offPaths.has(findPath(t)));
-    sync();
+    for (const t of Array.from(document.querySelectorAll<HTMLElement>("table[data-mdt-path]"))) t.toggleAttribute("data-mdt-off", offPaths.has(t.dataset.mdtPath ?? ""));
+    document.querySelectorAll<HTMLElement>(".mdt-toggle").forEach(syncToggle);
   };
-  sync();
+  syncToggle(button);
   anchor.prepend(button);
   state.toggle = button;
-  pathOf.set(table, path);
 }
-
-const pathOf = new WeakMap<HTMLTableElement, string>();
-const findPath = (t: HTMLTableElement) => pathOf.get(t) ?? "";
 
 export function resetDiffs(): void {
   for (const table of tracked) {
-    const st = states.get(table);
-    st?.rows.forEach((r) => r.remove());
-    st?.toggle?.remove();
+    states.get(table)?.rows.forEach((r) => r.remove());
     states.delete(table);
-    table.removeAttribute("data-mdt-off");
   }
   tracked.clear();
+  document.querySelectorAll(".mdt-toggle").forEach((b) => b.remove());
+  document.querySelectorAll("table[data-mdt-path]").forEach((t) => { t.removeAttribute("data-mdt-path"); t.removeAttribute("data-mdt-off"); });
 }
 
 export function pruneTracked(): void {

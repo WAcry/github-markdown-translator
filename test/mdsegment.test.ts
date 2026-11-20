@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { segmentMarkdown, needsTranslation, type SourceLine } from "../src/content/mdsegment.ts";
 
 const lines = (text: string, first = 10): SourceLine[] => text.split("\n").map((t, i) => ({ ref: i, num: first + i, text: t }));
-const texts = (src: string, first?: number) => segmentMarkdown(lines(src, first)).map((b) => [b.kind, b.text]);
+const all = (src: string, first?: number) => segmentMarkdown(lines(src, first)).map((b) => [b.kind, b.text]);
+const texts = (src: string, first?: number) => all(src, first).filter(([kind]) => kind !== "code");
 
 test("joins hard-wrapped lines of one paragraph", () => {
   assert.deepEqual(texts("The first time we call the\nfunction, we use a path.\n\nNext paragraph."), [
@@ -33,6 +34,12 @@ test("skips front matter at the top of the file", () => {
   assert.deepEqual(texts("---\ntitle: Hello\n---\nBody text here.", 1), [["para", "Body text here."]]);
 });
 
+test("skips the rest of front matter when a hunk starts inside it", () => {
+  const src = "  - stage: beta\n    defaultValue: true\n    fromVersion: \"1.31\"\n\nremoved: true\n---\nEnable detection of the driver.";
+  assert.deepEqual(texts(src, 13), [["para", "Enable detection of the driver."]]);
+  assert.deepEqual(texts("Some intro text here\n---\nMore.", 40), [["heading", "Some intro text here\n---"], ["para", "More."]]);
+});
+
 test("detects a run that starts inside a fence", () => {
   assert.deepEqual(texts("let x = 1;\n```\nAfter the code."), [["para", "After the code."]]);
 });
@@ -55,4 +62,22 @@ test("needsTranslation ignores code-only and target-language text", () => {
   assert.equal(needsTranslation("这是一个已经翻译好的段落，包含 `code`。", "简体中文"), false);
   assert.equal(needsTranslation("Run the tests first.", "简体中文"), true);
   assert.equal(needsTranslation("Use 中文 here please, it is fine.", "简体中文"), true);
+});
+
+test("code regions come back as code blocks", () => {
+  assert.deepEqual(all("Intro:\n\n```sh\nnpm test\n```\nAfter."), [["para", "Intro:"], ["code", "```sh\nnpm test\n```"], ["para", "After."]]);
+});
+
+test("a plain fence after a blank line opens a block even when it does not close in the hunk", () => {
+  assert.deepEqual(texts("## Install\nRun this:\n\n```\nnpm install --global my-tool", 20), [["heading", "## Install"], ["para", "Run this:"]]);
+  assert.deepEqual(texts("let x = 1;\n```\n\nProse after.\n\n```yaml\na: 1\n```", 20), [["para", "Prose after."]]);
+});
+
+test("fences inside list items and quotes", () => {
+  assert.deepEqual(texts("1. Configure:\n\n    ```yaml\n    steps:\n      - name: Build\n    ```\n2. Run it."), [["list", "1. Configure:"], ["list", "2. Run it."]]);
+  assert.deepEqual(texts("> Note:\n> ```\n> code here\n> ```\n> End."), [["quote", "> Note:"], ["quote", "> End."]]);
+});
+
+test("Markdown near the top of a file is not front matter", () => {
+  assert.deepEqual(texts("## v1.2.0\n- Fixed: crash in the parser\n---\nMore text.", 3).map(([k]) => k), ["heading", "list", "para"]);
 });

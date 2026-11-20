@@ -1,7 +1,8 @@
 /**
  * Splits a run of Markdown source lines into logical blocks: paragraphs (with hard
- * wraps joined), headings, list items, block quotes, and tables. Code, front matter,
- * HTML-only lines, and link definitions produce no block.
+ * wraps joined), headings, list items, block quotes, and tables. Lines that are not
+ * prose (fenced and indented code, front matter, and HTML comments) become "code"
+ * blocks, which are never translated but keep translation rows out of them.
  */
 
 export interface SourceLine {
@@ -12,7 +13,7 @@ export interface SourceLine {
   text: string;
 }
 
-export type BlockKind = "para" | "heading" | "list" | "quote" | "table";
+export type BlockKind = "para" | "heading" | "list" | "quote" | "table" | "code";
 
 export interface Block {
   kind: BlockKind;
@@ -20,7 +21,8 @@ export interface Block {
   text: string;
 }
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+// Fences may be indented (inside list items) or quoted.
+const FENCE = /^\s*(?:>\s?)*(\x60{3,}|~{3,})([^\x60]*)$/;
 const HEADING = /^ {0,3}#{1,6}(\s|$)/;
 const LIST = /^\s*([-*+]|\d{1,9}[.)])\s+\S/;
 const QUOTE = /^ {0,3}>/;
@@ -31,48 +33,77 @@ const LINK_DEF = /^ {0,3}\[[^\]]+\]:\s*\S/;
 const HTML_ONLY = /^\s*(<\/?[A-Za-z][^>]*>\s*)+$/;
 const COMMENT_START = /^\s*<!--/;
 const INDENTED = /^( {4}|\t)/;
+const FRONT_MATTER_END = /^(---|\.\.\.)\s*$/;
 
 /** True when the run likely starts inside a fenced code block. */
 function startsInsideFence(lines: SourceLine[]): boolean {
   if (lines[0]?.num === 1) return false;
-  const fences = lines.map((l) => FENCE.exec(l.text)).filter((m): m is RegExpExecArray => !!m);
+  const first = lines.findIndex((l) => FENCE.test(l.text));
+  if (first < 0) return false;
   // Opening fences usually carry a language; closing fences never do.
-  return fences.length % 2 === 1 && fences[0][2].trim() === "";
+  if (FENCE.exec(lines[first].text)![2].trim()) return false;
+  const before = lines[first - 1]?.text;
+  if (before === undefined) return lines.filter((l) => FENCE.test(l.text)).length % 2 === 1;
+  // A fence after a blank line or an introducing colon usually opens a block.
+  return before.trim() !== "" && !/:\s*$/.test(before);
+}
+
+const YAML_KEY = /^\s*(- )?([\w.-]+|"[^"]*"|'[^']*'):(\s.*)?$/;
+const YAML_OTHER = /^\s*(- \S.*|\s+\S.*)$/;
+
+/** True when a hunk near the top of the file starts inside YAML front matter. */
+function startsInsideFrontMatter(lines: SourceLine[]): boolean {
+  const end = lines.findIndex((l) => FRONT_MATTER_END.test(l.text));
+  if (end <= 0 || (lines[end].num ?? 0) > 120) return false;
+  const head = lines.slice(0, end).map((l) => l.text).filter((t) => t.trim());
+  const keys = head.filter((t) => YAML_KEY.test(t)).length;
+  return keys > 0 && keys * 2 >= head.length && head.every((t) => YAML_KEY.test(t) || YAML_OTHER.test(t));
 }
 
 export function segmentMarkdown(lines: SourceLine[]): Block[] {
   const blocks: Block[] = [];
   let cur: { kind: BlockKind; lines: SourceLine[] } | null = null;
-  let lastKind: BlockKind | "code" | null = null;
+  let code: SourceLine[] | null = null;
+  let lastKind: BlockKind | null = null;
   let fence: { char: string; len: number } | null = startsInsideFence(lines) ? { char: "", len: 0 } : null;
   let inComment = false;
-  let inFrontMatter = lines[0]?.num === 1 && lines[0].text.trim() === "---";
+  let inFrontMatter = (lines[0]?.num === 1 && lines[0].text.trim() === "---") || startsInsideFrontMatter(lines);
 
+  const emit = (kind: BlockKind, ls: SourceLine[]) => blocks.push({ kind, refs: ls.map((l) => l.ref), text: ls.map((l) => l.text).join("\n") });
   const flush = () => {
     if (!cur) return;
-    blocks.push({ kind: cur.kind, refs: cur.lines.map((l) => l.ref), text: cur.lines.map((l) => l.text).join("\n") });
+    emit(cur.kind, cur.lines);
     lastKind = cur.kind;
     cur = null;
   };
+  const endCode = () => { if (code) emit("code", code); code = null; };
+  const codeLine = (line: SourceLine) => { flush(); (code ??= []).push(line); lastKind = "code"; };
   const start = (kind: BlockKind, line: SourceLine) => { flush(); cur = { kind, lines: [line] }; };
 
   lines.forEach((line, i) => {
     const t = line.text;
     if (inFrontMatter) {
-      if (i > 0 && /^(---|\.\.\.)\s*$/.test(t)) inFrontMatter = false;
+      codeLine(line);
+      if (i > 0 && FRONT_MATTER_END.test(t)) { inFrontMatter = false; endCode(); }
       return;
     }
     const f = FENCE.exec(t);
     if (fence) {
-      if (f && f[2].trim() === "" && (!fence.char || (f[1][0] === fence.char && f[1].length >= fence.len))) fence = null;
+      codeLine(line);
+      if (f && f[2].trim() === "" && (!fence.char || (f[1][0] === fence.char && f[1].length >= fence.len))) { fence = null; endCode(); }
       return;
     }
-    if (f) { flush(); fence = { char: f[1][0], len: f[1].length }; lastKind = "code"; return; }
-    if (inComment) { if (t.includes("-->")) inComment = false; return; }
-    if (COMMENT_START.test(t)) { flush(); if (!t.includes("-->")) inComment = true; return; }
+    if (inComment) {
+      codeLine(line);
+      if (t.includes("-->")) { inComment = false; endCode(); }
+      return;
+    }
+    if (f) { endCode(); codeLine(line); fence = { char: f[1][0], len: f[1].length }; return; }
+    if (COMMENT_START.test(t)) { endCode(); codeLine(line); if (t.includes("-->")) endCode(); else inComment = true; return; }
+    if (!cur && INDENTED.test(t) && t.trim() && lastKind !== "list") { codeLine(line); return; }
+    endCode();
     if (t.trim() === "") { flush(); return; }
     if (HTML_ONLY.test(t) || LINK_DEF.test(t)) { flush(); return; }
-    if (!cur && INDENTED.test(t) && lastKind !== "list") { lastKind = "code"; return; }
     if (HEADING.test(t)) { start("heading", line); flush(); return; }
     if (SETEXT.test(t) && cur?.kind === "para") { cur.lines.push(line); cur.kind = "heading"; flush(); return; }
     if (HR.test(t)) { flush(); return; }
@@ -88,8 +119,10 @@ export function segmentMarkdown(lines: SourceLine[]): Block[] {
     start("para", line);
   });
   flush();
+  endCode();
   return blocks;
 }
+
 
 const HAN = /\p{Script=Han}/gu;
 const KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/gu;

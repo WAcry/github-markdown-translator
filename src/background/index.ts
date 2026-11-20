@@ -25,7 +25,7 @@ chrome.runtime.onConnect.addListener((port) => {
   });
   port.onDisconnect.addListener(() => {
     open = false;
-    for (const l of listeners) detach(l);
+    for (const l of listeners) { l.closed = true; detach(l); }
     listeners.clear();
   });
 });

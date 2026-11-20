@@ -26,21 +26,28 @@ export interface Unit {
 
 const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
 
-export function similarity(a: string, b: string): number {
-  const wa = words(a), wb = words(b);
+function jaccard(wa: Set<string>, wb: Set<string>): number {
   if (!wa.size || !wb.size) return 0;
   let shared = 0;
   for (const w of wa) if (wb.has(w)) shared++;
   return shared / (wa.size + wb.size - shared);
 }
 
-const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
+export function similarity(a: string, b: string): number { return jaccard(words(a), words(b)); }
 
+const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
+const last = (b: Block) => b.refs[b.refs.length - 1];
+
+/**
+ * keep() decides which blocks are worth translating. All blocks, including code and the
+ * ones keep() drops, still count as passages that a translation row must not split.
+ */
 export function buildUnits(rows: DiffRow[], keep: (block: Block) => boolean = () => true): Unit[] {
   const side = (pick: (r: DiffRow) => DiffLine | undefined) =>
-    segmentMarkdown(rows.flatMap((r, ref) => { const l = pick(r); return l ? [{ ref, num: l.num, text: l.text }] : []; })).filter(keep);
-  const oldBlocks = side((r) => r.old);
-  const newBlocks = side((r) => r.new);
+    segmentMarkdown(rows.flatMap((r, ref) => { const l = pick(r); return l ? [{ ref, num: l.num, text: l.text }] : []; }));
+  const oldAll = side((r) => r.old), newAll = side((r) => r.new);
+  const usable = (b: Block) => b.kind !== "code" && keep(b);
+  const oldBlocks = oldAll.filter(usable), newBlocks = newAll.filter(usable);
   const ctxRef = (ref: number) => rows[ref].ctx;
   const units: Unit[] = [];
   const usedOld = new Set<Block>(), usedNew = new Set<Block>();
@@ -58,40 +65,28 @@ export function buildUnits(rows: DiffRow[], keep: (block: Block) => boolean = ()
   // Remaining blocks: pair in order within the same gap between anchored passages.
   const anchors = units.map((u) => Math.max(...u.old!.refs, ...u.new!.refs)).sort((a, b) => a - b);
   const gapOf = (b: Block) => anchors.filter((a) => a < b.refs[0]).length;
-  const freeOld = oldBlocks.filter((b) => !usedOld.has(b));
-  const freeNew = newBlocks.filter((b) => !usedNew.has(b));
+  const freeOld = oldBlocks.filter((b) => !usedOld.has(b)).map((b) => ({ b, gap: gapOf(b), words: words(b.text) }));
+  const freeNew = newBlocks.filter((b) => !usedNew.has(b)).map((b) => ({ b, gap: gapOf(b), words: words(b.text) }));
+  // Large rewrites compare each old block only with the next new blocks in order.
+  const window = freeOld.length * freeNew.length > 250_000 ? 50 : Infinity;
   let from = 0;
-  for (const ob of freeOld) {
-    const at = freeNew.findIndex((nb, i) => i >= from && !usedNew.has(nb) && gapOf(nb) === gapOf(ob) && similarity(ob.text, nb.text) >= 0.3);
-    if (at < 0) { units.push({ kind: "del", old: ob, anchor: last(ob) }); continue; }
-    const nb = freeNew[at];
-    usedNew.add(nb);
+  for (const o of freeOld) {
+    let at = -1;
+    for (let i = from; i < freeNew.length && i < from + window; i++) {
+      const n = freeNew[i];
+      if (!usedNew.has(n.b) && n.gap === o.gap && jaccard(o.words, n.words) >= 0.3) { at = i; break; }
+    }
+    if (at < 0) { units.push({ kind: "del", old: o.b, anchor: last(o.b) }); continue; }
+    usedNew.add(freeNew[at].b);
     from = at + 1;
-    units.push(pairUnit(ob, nb));
+    units.push(pairUnit(o.b, freeNew[at].b));
   }
-  for (const nb of freeNew) {
+  for (const { b: nb } of freeNew) {
     if (usedNew.has(nb)) continue;
     // A block made only of unchanged lines is context, even without a partner.
     units.push({ kind: nb.refs.every(ctxRef) ? "ctx" : "add", new: nb, anchor: last(nb) });
   }
-  return units.sort((a, b) => a.anchor - b.anchor || (a.old ? 0 : 1) - (b.old ? 0 : 1));
-}
-
-function last(b: Block): number { return b.refs[b.refs.length - 1]; }
-
-/**
- * Moves each anchor down to the first row where no block on either side continues past
- * it, so a translation row never splits the source lines of a passage.
- */
-export function cleanAnchors(units: Unit[]): Unit[] {
-  const spans = units.flatMap((u) => [u.old, u.new].filter((b): b is Block => !!b).map((b) => [b.refs[0], last(b)] as const));
-  const open = (row: number) => spans.some(([a, b]) => a <= row && row < b);
-  const start = (u: Unit) => Math.min(...[u.old, u.new].filter((b): b is Block => !!b).map((b) => b.refs[0]));
-  return units.map((u) => {
-    let anchor = u.anchor;
-    while (open(anchor)) anchor++;
-    return { ...u, anchor };
-  }).sort((a, b) => a.anchor - b.anchor || start(a) - start(b) || (a.old ? 0 : 1) - (b.old ? 0 : 1));
+  return cleanAnchors(units, [...oldAll, ...newAll]);
 }
 
 function pairUnit(ob: Block, nb: Block): Unit {
@@ -99,4 +94,20 @@ function pairUnit(ob: Block, nb: Block): Unit {
   // Only line wrapping changed: show it as one unchanged passage.
   if (normalize(ob.text) === normalize(nb.text)) return { kind: "ctx", old: ob, new: nb, anchor };
   return { kind: "mod", old: ob, new: nb, anchor };
+}
+
+/**
+ * Moves each anchor down to the first row where no passage on either side continues
+ * past it, so a translation row never splits source lines or code.
+ */
+export function cleanAnchors(units: Unit[], blocks?: Block[]): Unit[] {
+  const all = blocks ?? units.flatMap((u) => [u.old, u.new].filter((b): b is Block => !!b));
+  const spans = all.map((b) => [b.refs[0], last(b)] as const).filter(([a, b]) => a < b);
+  const open = (row: number) => spans.some(([a, b]) => a <= row && row < b);
+  const start = (u: Unit) => Math.min(...[u.old, u.new].filter((b): b is Block => !!b).map((b) => b.refs[0]));
+  return units.map((u) => {
+    let anchor = u.anchor;
+    while (open(anchor)) anchor++;
+    return { ...u, anchor };
+  }).sort((a, b) => a.anchor - b.anchor || start(a) - start(b) || (a.old ? 0 : 1) - (b.old ? 0 : 1));
 }
