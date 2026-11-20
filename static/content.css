@@ -1,0 +1,43 @@
+/* Page-level styles. Translation content itself is styled inside each <mdt-tr> shadow root. */
+mdt-tr { display: block; }
+.markdown-body mdt-tr { margin-top: 0.25em; color: var(--fgColor-default, inherit); }
+.markdown-body li > mdt-tr, .markdown-body td > mdt-tr, .markdown-body th > mdt-tr { margin-top: 0.1em; }
+.markdown-body :is(p, li, dd, td, th, summary, figcaption) > mdt-tr {
+  padding-left: 0.6em; border-left: 2px solid var(--borderColor-accent-muted, rgba(84, 174, 255, 0.4));
+}
+.markdown-body :is(h1, h2, h3, h4, h5, h6) > mdt-tr { font-size: 0.85em; color: var(--fgColor-muted, #59636e); }
+
+html[data-mdt-hidden] mdt-tr,
+html[data-mdt-hidden] tr.mdt-row,
+table[data-mdt-off] tr.mdt-row { display: none !important; }
+
+tr.mdt-row > td {
+  padding: 4px 10px 6px;
+  vertical-align: top;
+  white-space: normal;
+  border-top: 1px dashed var(--borderColor-muted, rgba(208, 215, 222, 0.7));
+  border-bottom: 1px dashed var(--borderColor-muted, rgba(208, 215, 222, 0.7));
+  background: var(--bgColor-muted, #f6f8fa);
+}
+tr.mdt-row > td.mdt-num {
+  text-align: center;
+  color: var(--fgColor-muted, #59636e);
+  font-size: 11px;
+  padding: 6px 2px;
+}
+tr.mdt-row > td.mdt-num:first-child::before { content: "\8BD1"; opacity: 0.7; }
+
+.mdt-toggle {
+  font: 12px/20px var(--fontStack-sansSerif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  color: var(--fgColor-muted, #59636e);
+  background: transparent;
+  border: 1px solid var(--borderColor-default, #d0d7de);
+  border-radius: 6px;
+  padding: 0 8px;
+  margin: 0 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  align-self: center;
+}
+.mdt-toggle[aria-pressed="true"] { color: var(--fgColor-accent, #0969da); border-color: var(--borderColor-accent-muted, #54aeff66); }
+.mdt-toggle:hover { background: var(--bgColor-neutral-muted, rgba(175, 184, 193, 0.2)); }

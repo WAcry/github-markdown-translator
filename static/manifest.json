@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "GitHub Markdown Translator",
+  "version": "0.1.0",
+  "description": "Read Markdown, comments, and Markdown diffs on GitHub in your language. Code stays untouched.",
+  "minimum_chrome_version": "120",
+  "permissions": ["storage", "scripting", "unlimitedStorage", "activeTab"],
+  "host_permissions": ["https://github.com/*", "https://chatgpt.com/*", "https://auth.openai.com/*"],
+  "optional_host_permissions": ["https://*/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "content_scripts": [
+    {
+      "matches": ["https://github.com/*"],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "options_page": "options.html",
+  "action": { "default_popup": "popup.html", "default_title": "GitHub Markdown Translator" },
+  "commands": {
+    "toggle-translations": {
+      "suggested_key": { "default": "Alt+T" },
+      "description": "Show or hide translations on the page"
+    }
+  }
+}

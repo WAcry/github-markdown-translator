@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>GitHub Markdown Translator</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="icons/icon-32.png" alt="" width="20" height="20">
+    <h1>Markdown Translator</h1>
+    <label class="switch" title="Turn translation on or off">
+      <input type="checkbox" id="enabled">
+      <span class="slider" aria-hidden="true"></span>
+    </label>
+  </header>
+
+  <p id="site" class="line muted"></p>
+  <button id="enable-site" class="primary wide" hidden></button>
+  <button id="toggle" class="wide" hidden>Show or hide translations <kbd>Alt+T</kbd></button>
+  <p id="site-error" class="error" hidden></p>
+
+  <div class="meta">
+    <p id="account" class="line"></p>
+    <p id="model" class="line muted"></p>
+  </div>
+  <button id="settings" class="link">Settings</button>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

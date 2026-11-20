@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GitHub Markdown Translator settings</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main>
+    <header class="page-header">
+      <img src="icons/icon-48.png" alt="" width="32" height="32">
+      <div>
+        <h1>GitHub Markdown Translator</h1>
+        <p class="muted">Read Markdown, comments, and Markdown diffs on GitHub in your language.</p>
+      </div>
+      <label class="switch" title="Turn translation on or off">
+        <input type="checkbox" id="enabled">
+        <span class="slider" aria-hidden="true"></span>
+        <span class="switch-label">On</span>
+      </label>
+    </header>
+
+    <section id="account">
+      <h2>Account</h2>
+      <p id="auth-status" class="status">Checking…</p>
+      <div class="row">
+        <button id="sign-in" class="primary" hidden>Sign in with ChatGPT</button>
+        <button id="sign-out" hidden>Sign out</button>
+      </div>
+      <div id="device" class="device" hidden>
+        <p>1. Open the sign-in page and sign in to ChatGPT.<br>2. Enter this one-time code:</p>
+        <div class="code-row">
+          <code id="device-code" class="device-code"></code>
+          <button id="copy-code" title="Copy the code">Copy</button>
+        </div>
+        <div class="row">
+          <button id="open-verification" class="primary">Open sign-in page</button>
+          <button id="cancel-sign-in">Cancel</button>
+        </div>
+        <p class="muted"><span class="spinner" aria-hidden="true"></span> Waiting for you to finish sign-in. The code expires in 15 minutes.</p>
+      </div>
+      <p id="auth-error" class="error" hidden></p>
+    </section>
+
+    <section id="translation">
+      <h2>Translation</h2>
+      <label class="field">
+        <span>Target language</span>
+        <input type="text" id="target-language" placeholder="简体中文">
+      </label>
+      <label class="field">
+        <span>Model</span>
+        <select id="model-select"></select>
+      </label>
+      <label class="field" id="model-custom-field" hidden>
+        <span>Model name</span>
+        <input type="text" id="model-custom" placeholder="gpt-6.2-sol">
+      </label>
+      <label class="field">
+        <span>Reasoning effort</span>
+        <select id="effort"></select>
+      </label>
+      <label class="field">
+        <span>Glossary</span>
+        <textarea id="glossary" rows="6" spellcheck="false" placeholder="Pull request = 拉取请求&#10;RuntimeConfig"></textarea>
+        <small class="muted">One entry per line: "term = translation", or "term" to keep it as is.</small>
+      </label>
+    </section>
+
+    <section id="surfaces">
+      <h2>What to translate</h2>
+      <label class="check"><input type="checkbox" id="translate-docs"> Markdown files, READMEs, and wiki pages</label>
+      <label class="check"><input type="checkbox" id="translate-comments"> Pull request and issue descriptions, comments, and reviews</label>
+      <label class="check"><input type="checkbox" id="translate-diffs"> Markdown file diffs in pull requests, commits, and comparisons</label>
+    </section>
+
+    <section id="sites">
+      <h2>Sites</h2>
+      <ul id="host-list" class="host-list">
+        <li><span>https://github.com</span><span class="muted">Always on</span></li>
+      </ul>
+      <form id="add-host" class="row">
+        <input type="text" id="host-input" placeholder="github.example.com" aria-label="GitHub Enterprise site">
+        <button type="submit">Add GitHub Enterprise site</button>
+      </form>
+      <p id="host-error" class="error" hidden></p>
+    </section>
+
+    <section id="cache">
+      <h2>Cache</h2>
+      <p class="muted">Translations are stored in this browser and reused when the same text appears again.</p>
+      <div class="row">
+        <span id="cache-stats" class="status">…</span>
+        <button id="clear-cache">Clear cache</button>
+      </div>
+    </section>
+
+    <p id="saved" class="saved" aria-live="polite"></p>
+  </main>
+  <script type="module" src="options.js"></script>
+</body>
+</html>
