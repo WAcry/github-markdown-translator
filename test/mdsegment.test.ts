@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { segmentMarkdown, needsTranslation, type SourceLine } from "../src/content/mdsegment.ts";
+import { hasVisibleText, segmentMarkdown, needsTranslation, type SourceLine } from "../src/content/mdsegment.ts";
 
 const lines = (text: string, first = 10): SourceLine[] => text.split("\n").map((t, i) => ({ ref: i, num: first + i, text: t }));
 const all = (src: string, first?: number) => segmentMarkdown(lines(src, first)).map((b) => [b.kind, b.text]);
@@ -66,6 +66,22 @@ test("needsTranslation ignores code-only and target-language text", () => {
 
 test("code regions come back as code blocks", () => {
   assert.deepEqual(all("Intro:\n\n```sh\nnpm test\n```\nAfter."), [["para", "Intro:"], ["code", "```sh\nnpm test\n```"], ["para", "After."]]);
+});
+
+test("code blocks carry the text to show, without fences, quote markers, and indentation", () => {
+  const code = (src: string, first?: number) => segmentMarkdown(lines(src, first)).filter((b) => b.code).map((b) => [b.code!.type, b.code!.content]);
+  assert.deepEqual(code("Intro:\n\n```sh\nnpm test\n\n  indented\n```\nAfter."), [["fence", "npm test\n\n  indented"]]);
+  assert.deepEqual(code("1. Configure:\n\n    ```yaml\n    steps:\n      - name: Build\n    ```"), [["fence", "steps:\n  - name: Build"]]);
+  assert.deepEqual(code("> Note:\n> ```\n> code here\n>   more\n> ```"), [["fence", "code here\n  more"]]);
+  assert.deepEqual(code("let x = 1;\nlet y = 2;\n```\nAfter the code."), [["fence", "let x = 1;\nlet y = 2;"]]);
+  assert.deepEqual(code("Text.\n\n    a = 1\n    \tb = 2\n\n<!-- note -->"), [["indent", "a = 1\n\tb = 2"], ["comment", "<!-- note -->"]]);
+  assert.deepEqual(code("---\ntitle: Hello\n---\nBody text here.", 1), [["front", "---\ntitle: Hello\n---"]]);
+});
+
+test("hasVisibleText tells what an untranslated block still shows", () => {
+  const visible = (src: string) => segmentMarkdown(lines(src)).map((b) => hasVisibleText(b));
+  assert.deepEqual(visible("```\nx\n```\n\n```\n```\n\n<!-- note -->"), [true, false, false]);
+  assert.deepEqual(visible("- `npm test`\n\n| 1 | 2 |\n\n![shot](a.png)\n\n[![badge](b.svg)](https://ci.example.com)\n\n|---|---|"), [true, true, false, false, false]);
 });
 
 test("a plain fence after a blank line opens a block even when it does not close in the hunk", () => {

@@ -20,6 +20,7 @@ h1, h2, h3, h4, h5, h6 { font-weight: 600; }
 .diff h1 { font-size: 1.3em; } .diff h2 { font-size: 1.2em; } .diff h3 { font-size: 1.1em; } .diff h4, .diff h5, .diff h6 { font-size: 1em; }
 code { font-family: var(--fontStack-monospace, ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace);
   font-size: 85%; padding: 0.1em 0.35em; border-radius: 6px; background: var(--bgColor-neutral-muted, rgba(175, 184, 193, 0.2)); }
+pre { white-space: pre-wrap; }
 pre code { display: block; padding: 0.5em; }
 a, .link { color: var(--fgColor-accent, #0969da); text-decoration: none; }
 a:hover { text-decoration: underline; }

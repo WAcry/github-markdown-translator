@@ -1,9 +1,11 @@
 /**
  * Turns the rows of one contiguous diff region into translation units. Each side of the
  * diff is segmented on its own; old and new blocks are then paired so that a changed
- * paragraph becomes one "mod" unit with both versions.
+ * paragraph becomes one "mod" unit with both versions. Blocks that are not translated
+ * but show something, such as code, become verbatim units, so the translation rows read
+ * as the whole document.
  */
-import { segmentMarkdown, type Block } from "./mdsegment.ts";
+import { hasVisibleText, segmentMarkdown, type Block } from "./mdsegment.ts";
 
 export interface DiffLine { num: number | null; text: string }
 
@@ -22,6 +24,8 @@ export interface Unit {
   new?: Block;
   /** Row index after which the translation is shown. */
   anchor: number;
+  /** Shown as it is instead of translated: code, front matter, and blocks keep() dropped. */
+  verbatim?: boolean;
 }
 
 const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
@@ -39,16 +43,26 @@ const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
 const last = (b: Block) => b.refs[b.refs.length - 1];
 
 /**
- * keep() decides which blocks are worth translating. All blocks, including code and the
- * ones keep() drops, still count as passages that a translation row must not split.
+ * keep() decides which blocks are worth translating. Code and the blocks keep() drops
+ * become verbatim units when they show something. All blocks, also the ones without a
+ * unit, count as passages that a translation row must not split.
  */
 export function buildUnits(rows: DiffRow[], keep: (block: Block) => boolean = () => true): Unit[] {
   const side = (pick: (r: DiffRow) => DiffLine | undefined) =>
     segmentMarkdown(rows.flatMap((r, ref) => { const l = pick(r); return l ? [{ ref, num: l.num, text: l.text }] : []; }));
   const oldAll = side((r) => r.old), newAll = side((r) => r.new);
   const usable = (b: Block) => b.kind !== "code" && keep(b);
-  const oldBlocks = oldAll.filter(usable), newBlocks = newAll.filter(usable);
+  const shown = (b: Block) => !usable(b) && hasVisibleText(b);
   const ctxRef = (ref: number) => rows[ref].ctx;
+  // Translated and verbatim blocks pair apart, so a passage never pairs with code.
+  const units = [
+    ...pairBlocks(oldAll.filter(usable), newAll.filter(usable), ctxRef),
+    ...pairBlocks(oldAll.filter(shown), newAll.filter(shown), ctxRef).map((u) => ({ ...u, verbatim: true })),
+  ];
+  return cleanAnchors(units, [...oldAll, ...newAll]);
+}
+
+function pairBlocks(oldBlocks: Block[], newBlocks: Block[], ctxRef: (ref: number) => boolean): Unit[] {
   const units: Unit[] = [];
   const usedOld = new Set<Block>(), usedNew = new Set<Block>();
 
@@ -74,7 +88,7 @@ export function buildUnits(rows: DiffRow[], keep: (block: Block) => boolean = ()
     let at = -1;
     for (let i = from; i < freeNew.length && i < from + window; i++) {
       const n = freeNew[i];
-      if (!usedNew.has(n.b) && n.gap === o.gap && jaccard(o.words, n.words) >= 0.3) { at = i; break; }
+      if (!usedNew.has(n.b) && n.gap === o.gap && !o.b.code === !n.b.code && jaccard(o.words, n.words) >= 0.3) { at = i; break; }
     }
     if (at < 0) { units.push({ kind: "del", old: o.b, anchor: last(o.b) }); continue; }
     usedNew.add(freeNew[at].b);
@@ -86,14 +100,14 @@ export function buildUnits(rows: DiffRow[], keep: (block: Block) => boolean = ()
     // A block made only of unchanged lines is context, even without a partner.
     units.push({ kind: nb.refs.every(ctxRef) ? "ctx" : "add", new: nb, anchor: last(nb) });
   }
-  return cleanAnchors(units, [...oldAll, ...newAll]);
+  return units;
 }
 
 function pairUnit(ob: Block, nb: Block): Unit {
   const anchor = Math.max(last(ob), last(nb));
-  // Only line wrapping changed: show it as one unchanged passage.
-  if (normalize(ob.text) === normalize(nb.text)) return { kind: "ctx", old: ob, new: nb, anchor };
-  return { kind: "mod", old: ob, new: nb, anchor };
+  // Only line wrapping changed: show it as one unchanged passage. In code, whitespace counts.
+  const same = ob.code || nb.code ? ob.text === nb.text : normalize(ob.text) === normalize(nb.text);
+  return { kind: same ? "ctx" : "mod", old: ob, new: nb, anchor };
 }
 
 /**
@@ -105,9 +119,15 @@ export function cleanAnchors(units: Unit[], blocks?: Block[]): Unit[] {
   const spans = all.map((b) => [b.refs[0], last(b)] as const).filter(([a, b]) => a < b);
   const open = (row: number) => spans.some(([a, b]) => a <= row && row < b);
   const start = (u: Unit) => Math.min(...[u.old, u.new].filter((b): b is Block => !!b).map((b) => b.refs[0]));
+  // Units at one anchor keep the order of the side they share, so each side reads in source order.
+  const order = (a: Unit, b: Unit) => {
+    if (a.new && b.new) return a.new.refs[0] - b.new.refs[0];
+    if (a.old && b.old) return a.old.refs[0] - b.old.refs[0];
+    return start(a) - start(b) || (a.old ? 0 : 1) - (b.old ? 0 : 1);
+  };
   return units.map((u) => {
     let anchor = u.anchor;
     while (open(anchor)) anchor++;
     return { ...u, anchor };
-  }).sort((a, b) => a.anchor - b.anchor || start(a) - start(b) || (a.old ? 0 : 1) - (b.old ? 0 : 1));
+  }).sort((a, b) => a.anchor - b.anchor || order(a, b));
 }

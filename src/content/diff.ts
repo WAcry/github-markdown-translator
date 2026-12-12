@@ -1,9 +1,11 @@
 /**
  * Markdown source diffs. Reads the rows of GitHub's classic diff table or the newer
  * React diff grid, builds translation units per contiguous region, and inserts one
- * translation row after the last line of each logical block.
+ * translation row after the last line of each logical block. Code and other content
+ * that is not translated is repeated as it is in a row of its own, so the rows read as
+ * the whole document.
  */
-import { needsTranslation } from "./mdsegment.ts";
+import { type Block, needsTranslation } from "./mdsegment.ts";
 import { buildUnits, type DiffRow, type Unit } from "./pairing.ts";
 import { createHost, renderMarkdown, showError, showLoading } from "./render.ts";
 import { requestTranslation, type RequestError, type Result, whenVisible } from "./client.ts";
@@ -146,16 +148,20 @@ export function processDiff({ table, path, flavor }: DiffTable, opts: DiffOption
   table.dataset.mdtPath = path;
   table.toggleAttribute("data-mdt-off", offPaths.has(path));
   const keep = (b: { text: string }) => needsTranslation(b.text, opts.targetLanguage);
-  for (const seg of parsed.segments) {
+  const built = parsed.segments.map((seg) => buildUnits(seg.rows, keep));
+  // Verbatim rows complete the translation. A file with nothing to translate gets no rows.
+  const translating = built.some((units) => units.some((u) => !u.verbatim));
+  parsed.segments.forEach((seg, i) => {
+    if (!translating) return;
     const lastAt = new Map<number, HTMLTableRowElement>();
-    for (const units of packRows(buildUnits(seg.rows, keep), parsed.layout === "split")) {
+    for (const units of packRows(built[i], parsed.layout === "split")) {
       const anchor = units[0].anchor;
       const row = makeRow(units, parsed, path);
       (lastAt.get(anchor) ?? seg.trs[anchor]).after(row);
       lastAt.set(anchor, row);
       state.rows.push(row);
     }
-  }
+  });
   ensureToggle(table, path, flavor, state);
 }
 
@@ -181,6 +187,7 @@ function makeRow(units: Unit[], parsed: Parsed, path: string): HTMLTableRowEleme
   const tr = document.createElement("tr");
   tr.className = "mdt-row";
   tr.dataset.kind = units.map((u) => u.kind).join(" ");
+  tr.toggleAttribute("data-verbatim", units.every((u) => u.verbatim));
   let left: HTMLTableCellElement | undefined, right: HTMLTableCellElement | undefined, main: HTMLTableCellElement | undefined;
   if (parsed.layout === "split") {
     left = cell("mdt-text mdt-left"); right = cell("mdt-text mdt-right");
@@ -204,6 +211,14 @@ type Slots = { left?: HTMLElement; right?: HTMLElement; main?: HTMLElement };
 
 function request(tr: HTMLElement, unit: Unit, slots: Slots, context: string): void {
   const all = [slots.left, slots.right, slots.main].filter((s): s is HTMLElement => !!s);
+  if (unit.verbatim) {
+    // Nothing to translate: the source itself is rendered, without a request.
+    whenVisible(tr, () => {
+      if (unit.kind === "mod") fillPair(slots, renderSource(unit.old!), renderSource(unit.new!));
+      else fillOne(slots, renderSource((unit.kind === "del" ? unit.old! : (unit.new ?? unit.old)!)));
+    });
+    return;
+  }
   const body = unit.kind === "mod"
     ? { kind: "pair" as const, old: unit.old!.text, new: unit.new!.text }
     : { kind: "md" as const, text: (unit.kind === "del" ? unit.old! : (unit.new ?? unit.old)!).text };
@@ -229,11 +244,28 @@ const make = (tag: string) => () => document.createElement(tag);
 const visible = (t: string) => t.trim().length > 0;
 
 function fill(unit: Unit, slots: Slots, r: Result): void {
-  if (unit.kind !== "mod") {
-    for (const s of [slots.left, slots.right, slots.main]) s?.replaceChildren(renderMarkdown(r.text ?? ""));
-    return;
-  }
-  const oldEl = renderMarkdown(r.old ?? ""), newEl = renderMarkdown(r.new ?? "");
+  if (unit.kind === "mod") fillPair(slots, renderMarkdown(r.old ?? ""), renderMarkdown(r.new ?? ""));
+  else fillOne(slots, renderMarkdown(r.text ?? ""));
+}
+
+/** A block shown as it is: code as preformatted text, anything else as rendered Markdown. */
+function renderSource(block: Block): HTMLElement {
+  if (!block.code) return renderMarkdown(block.text);
+  const out = document.createElement("div");
+  const pre = document.createElement("pre"), code = document.createElement("code");
+  code.textContent = block.code.content;
+  pre.append(code);
+  out.append(pre);
+  return out;
+}
+
+function fillOne(slots: Slots, el: HTMLElement): void {
+  [slots.left, slots.right, slots.main].filter((s): s is HTMLElement => !!s)
+    .forEach((s, i) => s.replaceChildren(i ? el.cloneNode(true) : el));
+}
+
+/** Shows the old and new version of one passage and marks what changed between them. */
+function fillPair(slots: Slots, oldEl: HTMLElement, newEl: HTMLElement): void {
   const changes = diffWords(oldEl.textContent ?? "", newEl.textContent ?? "");
   const usable = changes && sameRatio(changes) >= 0.35;
   const dels = usable ? changes.filter((c) => c.op === "del" && visible(c.text)) : [];
